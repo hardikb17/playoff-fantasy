@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  experimental: { agentUpgrade: "security" },
   // Auth input and token-bearing URLs must never enter development request logs.
   logging: false,
   async headers() {
