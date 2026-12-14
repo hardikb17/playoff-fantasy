@@ -140,6 +140,27 @@ begin
     v_payload := jsonb_build_object('invitation_id',p_invitation_id);
   end if;
 
+  -- Reject unrelated callers before taking league-wide locks. These reads
+  -- never grant access. Repeat authoritative checks under the ordered locks.
+  if p_operation='claim' then
+    if not exists (
+      select 1 from auth.users u
+      where u.id=v_actor and u.email_confirmed_at is not null and u.email is not null
+        and (exists (
+          select 1 from app_private.league_invitations i
+          where i.league_id=p_league_id and i.id=p_invitation_id
+            and (i.claimed_user_id=v_actor or i.email_normalized=app_private.normalize_invitation_email(u.email))
+        ) or exists (
+          -- Preserve key-conflict handling even for a different invitation ID.
+          select 1 from app_private.invitation_requests r
+          where r.league_id=p_league_id and r.actor_user_id=v_actor and r.request_key=p_request_key
+        ))
+    ) then raise exception using errcode='42501',message='Invitation unavailable'; end if;
+  elsif not exists (
+    select 1 from public.league_memberships where league_id=p_league_id
+      and user_id=v_actor and departed_at is null and role='commissioner'
+  ) then raise exception using errcode='42501',message='Invitation unavailable'; end if;
+
   select manager_count into v_capacity from public.leagues where id=p_league_id for update;
   if not found then raise exception using errcode='42501',message='Invitation unavailable'; end if;
   select * into v_draft from public.drafts where league_id=p_league_id for update;
@@ -152,7 +173,7 @@ begin
   if p_operation<>'claim' and not exists (
     select 1 from public.league_memberships where league_id=p_league_id
       and user_id=v_actor and departed_at is null and role='commissioner'
-  ) then raise exception using errcode='42501',message='Active commissioner required'; end if;
+  ) then raise exception using errcode='42501',message='Invitation unavailable'; end if;
 
   if p_operation='claim' then
     -- Current canonical Auth state, not JWT email/user_metadata. SHARE prevents
@@ -160,7 +181,7 @@ begin
     select app_private.normalize_invitation_email(email),email_confirmed_at
       into v_actor_email,v_confirmed from auth.users where id=v_actor for share;
     if v_actor_email is null or v_confirmed is null then
-      raise exception using errcode='42501',message='Confirmed email required';
+      raise exception using errcode='42501',message='Invitation unavailable';
     end if;
   end if;
 
@@ -324,7 +345,7 @@ declare v_result jsonb;
 begin
   if auth.uid() is null or not exists(select 1 from public.league_memberships
     where league_id=p_league_id and user_id=auth.uid() and departed_at is null and role='commissioner') then
-    raise exception using errcode='42501',message='Active commissioner required';
+    raise exception using errcode='42501',message='Invitation unavailable';
   end if;
   select coalesce(jsonb_agg(jsonb_build_object('invitation_id',i.id,'email',i.email_normalized,
     'display_name',i.display_name,'state',case when i.state='pending' and i.expires_at<=statement_timestamp() then 'expired' else i.state end,

@@ -1,6 +1,6 @@
 # Commissioner invitations and membership claiming (3B2)
 
-Status: **database slice implemented locally (2026-11-11), migration unapplied and SQL unverified**. Email integration and UI remain proposals, not implemented/configured. The development defaults below were authorized for this database slice. [SPEC.md](SPEC.md) remains the product specification; [PLAN.md](PLAN.md) bounds implementation. Existing 3A sign-in and 3B1 league reads remain unchanged.
+Status: **current database slice complete in development (2026-12-13), with draft-start integration tracked in milestone 5**. Email integration and UI remain proposals, not implemented/configured. The development defaults below were authorized for this database slice. [SPEC.md](SPEC.md) remains the product specification; [PLAN.md](PLAN.md) bounds implementation. Existing 3A sign-in and 3B1 league reads remain unchanged.
 
 ## Confirmed requirements
 
@@ -115,12 +115,12 @@ Authorized for this database slice: seven-day expiry without resend extension, d
 
 ## Bounded implementation sequence
 
-1. **Storage and authorized operations (implemented locally; development verification pending):** new migration for private reservations/requests/attempts/audit and narrow RPCs; league-first locking, capacity/expiry/cooldown, role/email checks, atomic claim and idempotency. Add rollback-only role-context tests and a real concurrent-session test procedure. Update foundation expectations for new private objects without weakening the existing 14-table/3B1 checks. No email integration, UI, hosted changes, or migration application in this first implementation task.
+1. **Storage and authorized operations (development rollback and committed contention checks passed):** new migration for private reservations/requests/attempts/audit and narrow RPCs; league-first locking, capacity/expiry/cooldown, role/email checks, atomic claim and idempotency. Add rollback-only role-context tests and a real concurrent-session test procedure. Update foundation expectations for new private objects without weakening the existing 14-table/3B1 checks. No email integration, UI, hosted changes, or migration application in this first implementation task.
 2. **Identity/email integration:** separate server-only privileged clients; dispatch admission/completion, supported error branching, Invite User template and dedicated protected confirmation, expired-link recovery. Keep the existing Magic Link route/template unchanged. Unit tests mock external calls and must be labeled as such. Real accounts/email/settings require separate authorization.
 3. **Commissioner/recipient UI:** small league-scoped issue/resend/revoke controls; pending invites on account page and explicit claim POST; capacity, cooldown, already-member and unavailable states. No generic account administration. Maintain exact-Origin validation, uncached responses and private projections.
 4. **Real database/browser verification:** separately authorized migration/setup, supported Admin/dashboard Auth fixtures (no direct `auth.users` writes), JWT-context isolation and concurrent transactions, then actual new/existing-account emails and browser sessions. Keep fixture UUIDs/credentials out of committed scripts. After a SQL failure, `ROLLBACK;` before other statements. No completion claim from mocks alone.
 
-## Acceptance cases (not yet executed)
+## Acceptance cases (see PLAN.md for executed database checks)
 
 | Case | Required result |
 | --- | --- |
@@ -144,6 +144,8 @@ The prepared SQL scripts have not been executed. Existing application checks do 
 
 ## Database interfaces and verification
 
+Before taking league-wide locks, mutations screen for a current commissioner or a confirmed claimant with a matching offer, prior claim or own request key. This preliminary check can only deny access. The locked path still checks role, identity, request payload and claim eligibility as applicable. Missing leagues and unrelated callers receive the same denial. Replay tests cover a full league after a slot opens and a cooldown after time passes.
+
 All four mutation RPCs are VOLATILE (POST through the Data API), use `auth.uid()`, and return JSON objects. Request keys are caller-generated UUIDs scoped to league/actor; operation and canonical payload must match on reuse. Wrong role/email returns SQLSTATE 42501 with safe wording; invalid input/conflicting keys returns 22023. Record business outcomes rather than throwing for capacity/cooldown/unavailable/start, allowing expiry cleanup to commit. Retrying a business rejection returns that original result; use a **new** key for a later attempt.
 
 | RPC | Parameters / result |
@@ -162,6 +164,33 @@ After separately authorized development migration application:
 1. Rerun the unchanged [foundation verification](../supabase/tests/foundation-verification.sql) and [3B1 verification](../supabase/tests/league-membership-reads.sql). Their existing public-table/column/RLS assertions remain required.
 2. Provision four dedicated Auth fixtures using supported Admin/dashboard operations in [AUTH_SETUP.md](AUTH_SETUP.md#provision-one-approved-confirmed-test-account): three distinct confirmed email accounts A/B/C; a fourth D via Admin `createUser` with `email_confirm: false` and no password. Do not alter Auth tables directly, send invitations just to make fixtures, or use real users without consent. No accounts were provisioned by this task.
 3. Privately substitute only their UUIDs in [league-invitations.sql](../supabase/tests/league-invitations.sql); never save filled copies to Git. Run the entire file as `postgres`. It reads fixture emails privately, creates generated synthetic application rows, switches authenticated/anon JWT contexts, and rolls everything back. It tests table/column/function ACLs, safe function ownership/search paths, roles/privacy, forged JWT email, unconfirmed/wrong email, TTL/cooldown/duplicates/conflicting keys, capacity/revocation/expiry, member-role atomic claim, multiple leagues, former commissioner, departure preservation, post-start gating/retries, audit and cross-league history FKs. Require `league_invitations_verification = PASS` **and final ROLLBACK**. No mocked result establishes SQL correctness.
-4. Run [session A](../supabase/tests/invitation-last-slot-session-a.sql) and [session B](../supabase/tests/invitation-last-slot-session-b.sql) in two independent development SQL connections, B during A's 30-second hold. Privately supply the same existing pre-start development league and confirmed active commissioner UUID. The league must have no live pending invitations. A transactionally sets capacity to active members plus one, reserves the last slot, asserts another request is full, and holds the league lock; B must catch exactly lock timeout 55P03 instead of bypassing it. Require both PASS markers and both rollbacks. This changes no persistent fixture/configuration and sends no emails. It proves blocking plus last-slot rejection if passed; because A rolls back, it does **not** prove a loser observes a committed winner or test a real draft-start RPC. Commit-visible contention, serialization retries and future start integration still need separately authorized development tests. Existing data is restored on rollback; use dedicated test leagues/accounts.
+4. Run [session A](../supabase/tests/invitation-last-slot-session-a.sql) and [session B](../supabase/tests/invitation-last-slot-session-b.sql) in two independent development SQL connections, B during A's 30-second hold. Privately supply the same existing pre-start development league and confirmed active commissioner UUID. The league must have no live pending invitations. A transactionally sets capacity to active members plus one, reserves the last slot, asserts another request is full, and holds the league lock; B first checks that a synthetic unrelated subject receives 42501 for issue and claim without waiting on A. With the real commissioner subject, B must catch exactly lock timeout 55P03 instead of bypassing it. Require both PASS markers and both rollbacks. This changes no persistent fixture/configuration and sends no emails. It proves blocking plus last-slot rejection if passed; because A rolls back, it does **not** prove a loser observes a committed winner or test a real draft-start RPC. See the separate committed contention test below. Real draft-start integration depends on milestone 5. Existing data is restored on rollback; use dedicated test leagues/accounts.
 
-On **any** SQL failure issue `ROLLBACK;` in the affected connection (both for the two-session test) before running other SQL. An aborted/partial script or a PASS without rollback completion is not acceptance. Migration application, Auth fixtures, all SQL execution, real contention, and future email/UI/browser tests remain pending. No Docker or local PostgreSQL installation is assumed.
+On **any** SQL failure issue `ROLLBACK;` in the affected connection (both for the two-session test) before running other SQL. An aborted/partial script or a PASS without rollback completion is not acceptance. See [development results](PLAN.md#development-verification-2026-12-13) for completed checks. Delivery, UI and browser tests remain pending. No Docker or local PostgreSQL installation is assumed.
+
+
+## Committed contention and retry verification
+
+[invitation-contention.mjs](../supabase/tests/invitation-contention.mjs) is an opt-in hosted test. Run only with separate authorization from the repository root, with the linked development project and its authenticated CLI 2.122.0 session. It requires management SQL and Auth Admin access. It uses the existing 2026 season. It does not use an existing league or commissioner.
+
+```sh
+node supabase/tests/invitation-contention.mjs yxpuuraezuhsnddlluvt
+```
+
+The runner checks the link and ref, provisions two unique confirmed Auth Admin users without email, and commits two isolated synthetic leagues. Each has two active commissioners and capacity three. The commissioners issue to distinct synthetic addresses with independent request keys. The winner waits for PostgreSQL to identify it as a blocker of the specifically tagged second session via `pg_blocking_pids`. Missing overlap fails the test.
+
+| Development run on 2026-12-13 | Observed result |
+|---|---|
+| READ COMMITTED | Blocking observed. A committed a prepared reservation. B returned and committed capacity_full. Replaying the rejection preserved the outcome. |
+| REPEATABLE READ | Blocking observed. B caught exactly SQLSTATE 40001 and rolled back. A separate transaction found only A's request. Retrying B with the original key and payload at the same isolation level committed capacity_full. |
+| Both leagues | Replaying A returned its stored JSON. B still returned capacity_full. Each league had two request outcomes, one live reservation matching A, one attempt and one audit event. Two active members plus one reservation equalled capacity. |
+
+A second run on 2026-12-13 passed both isolation levels with additional assertions. Before replay, a separate transaction found both committed issue outcomes under the correct commissioner and key. After replay, the full request rows matched the pre-replay JSON snapshot. The single prepared attempt and issued audit event referenced the winning request and invitation, and the event actor matched the winning commissioner. The replay transaction rolled back. This check covers persisted outcomes even if a later replay could otherwise recreate a missing record.
+
+The runner waits for both sessions to settle. Cleanup deletes only the generated league IDs after checking the synthetic label, in child-first order, then removes only the newly provisioned Auth IDs via the Admin API. Fresh queries must find zero matching application rows and no Auth accounts by generated email or provisioned UUID. If interrupted, retain the printed run label, inspect the exact matching synthetic league names and fixture addresses with an administrator, and complete that scoped cleanup before rerunning. Never bulk-delete by prefix.
+
+This verifies a caller-driven whole-transaction retry for issuance. It does not implement automatic application retries. Existing rollback tests exercise expiry, claims, departures and a pre-populated paused draft with start and freeze timestamps. They cover rejection of new issue, resend and claim requests and replay of prior successful claims. These are state checks. Separate simultaneous expiry, claim and manager-count edit scenarios were not exercised by the two-issuer race.
+
+### Future draft-start integration
+
+Milestone 5 must race the actual creation/start operation with issue, resend and claim in both lock orders, including when no draft row exists. Verify the committed roster includes a claim that won before freeze, a start that won prevents later membership changes, and retries cannot bypass the freeze. Verify the agreed handling of outstanding reservations and paused/completed drafts. A simulated lock holder cannot establish the future transaction's lock order, roster snapshot or atomicity.

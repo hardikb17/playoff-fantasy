@@ -35,10 +35,10 @@ Pages are dynamic, Supabase fetches use `cache: no-store`, and the refresh proxy
 The read migration is already applied. For future separately authorized pending migrations, confirm the link targets **playoff-fantasy-dev** before using these commands:
 
 ```sh
-supabase migration list --linked
-supabase db push --linked --dry-run --skip-vault
+npx supabase migration list --remote=yxpuuraezuhsnddlluvt
+npx supabase db push --remote=yxpuuraezuhsnddlluvt --dry-run --skip-vault
 # Only after separate authorization and development-target review:
-supabase db push --linked --skip-vault
+npx supabase db push --remote=yxpuuraezuhsnddlluvt --skip-vault
 ```
 
 Do not run the foundation migration manually again. Check that `app_private` is absent from hosted API exposed schemas; the checked-in config exposes only `public`/`graphql_public`. No hosted setting was inspected or changed here.

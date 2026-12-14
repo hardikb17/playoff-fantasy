@@ -9,8 +9,28 @@ do $test$
 declare
   v_league uuid := 'REPLACE_WITH_DEVELOPMENT_LEAGUE_UUID';
   v_actor uuid := 'REPLACE_WITH_CONFIRMED_COMMISSIONER_UUID';
+  v_outsider uuid := gen_random_uuid(); -- Synthetic JWT subject without a membership.
   v_blocked boolean := false;
 begin
+  -- An unrelated caller must receive a denial even while A holds the lock.
+  -- A timeout here fails the test. Only the commissioner should wait.
+  perform set_config('request.jwt.claim.sub',v_outsider::text,true);
+  perform set_config('request.jwt.claims',jsonb_build_object('sub',v_outsider,'role','authenticated')::text,true);
+  execute 'set local role authenticated';
+  begin
+    perform public.issue_invitation(v_league,gen_random_uuid(),'SYNTHETIC outsider','outsider@example.invalid');
+    raise exception 'Outsider issued an invitation';
+  exception when insufficient_privilege then
+    if sqlerrm is distinct from 'Invitation unavailable' then raise; end if;
+  end;
+  begin
+    perform public.claim_invitation(v_league,gen_random_uuid(),gen_random_uuid());
+    raise exception 'Outsider claimed an invitation';
+  exception when insufficient_privilege then
+    if sqlerrm is distinct from 'Invitation unavailable' then raise; end if;
+  end;
+  execute 'reset role';
+
   perform set_config('request.jwt.claim.sub',v_actor::text,true);
   perform set_config('request.jwt.claims',jsonb_build_object('sub',v_actor,'role','authenticated')::text,true);
   execute 'set local role authenticated';

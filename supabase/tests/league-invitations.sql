@@ -28,6 +28,10 @@ declare
   v_claim jsonb;
   v_snapshot jsonb;
   v_key uuid := gen_random_uuid();
+  v_full_key uuid := gen_random_uuid();
+  v_cooldown_key uuid := gen_random_uuid();
+  v_full jsonb;
+  v_cooldown jsonb;
   v_claim_key uuid := gen_random_uuid();
   v_invite uuid;
   v_expired uuid;
@@ -119,25 +123,29 @@ begin
   v_result := public.issue_invitation(v_leagues[1],gen_random_uuid(),'Ignored duplicate name',v_emails[2]);
   if v_result->>'status' is distinct from 'existing_reservation' or (v_result->>'invitation_id')::uuid<>v_invite or v_result?'attempt_id' then
     raise exception 'Duplicate reserved another slot/send'; end if;
-  v_result := public.issue_invitation(v_leagues[1],gen_random_uuid(),'SYNTHETIC full','synthetic-full@example.invalid');
-  if v_result->>'status' is distinct from 'capacity_full' then raise exception 'Capacity overbooked'; end if;
+  v_full := public.issue_invitation(v_leagues[1],v_full_key,'SYNTHETIC full','synthetic-full@example.invalid');
+  if v_full->>'status' is distinct from 'capacity_full' then raise exception 'Capacity overbooked'; end if;
   v_result := public.list_commissioner_invitations(v_leagues[1]);
   if jsonb_array_length(v_result)<>1 or v_result->0->>'email' is distinct from v_emails[2]
     or (v_result->0->>'invitation_id')::uuid is distinct from v_invite then raise exception 'Commissioner listing incorrect'; end if;
-  v_result := public.prepare_invitation_resend(v_leagues[1],v_invite,gen_random_uuid());
-  if v_result->>'status' is distinct from 'cooldown' then raise exception 'Cooldown missing'; end if;
+  v_cooldown := public.prepare_invitation_resend(v_leagues[1],v_invite,v_cooldown_key);
+  if v_cooldown->>'status' is distinct from 'cooldown' then raise exception 'Cooldown missing'; end if;
   v_denied:=false;
   begin perform public.issue_invitation(v_leagues[1],v_key,'Conflicting name',v_emails[2]);
   exception when invalid_parameter_value then v_denied:=true; end;
   if not v_denied then raise exception 'Conflicting request key accepted'; end if;
   for v_case in select * from (values
+    (format('select public.issue_invitation(%L,gen_random_uuid(),''x'',''x@example.invalid'')',gen_random_uuid())),
     (format('select public.list_commissioner_invitations(%L)',v_leagues[3])),
     (format('select public.issue_invitation(%L,gen_random_uuid(),''x'',''x@example.invalid'')',v_leagues[3])),
     (format('select public.prepare_invitation_resend(%L,%L,gen_random_uuid())',v_leagues[3],v_invite)),
     (format('select public.revoke_invitation(%L,%L,gen_random_uuid())',v_leagues[3],v_invite))
   ) cases(command) loop
     v_denied:=false;
-    begin execute v_case.command; exception when insufficient_privilege then v_denied:=true; end;
+    begin execute v_case.command; exception when insufficient_privilege then
+      if sqlerrm is distinct from 'Invitation unavailable' then raise exception 'League existence disclosed'; end if;
+      v_denied:=true;
+    end;
     if not v_denied then raise exception 'Cross-league commissioner operation allowed'; end if;
   end loop;
   execute 'reset role';
@@ -150,6 +158,8 @@ begin
     last_prepared_at=last_prepared_at-interval '61 seconds' where id=v_invite;
   select expires_at into v_expiry from app_private.league_invitations where id=v_invite;
   execute 'set local role authenticated';
+  if public.prepare_invitation_resend(v_leagues[1],v_invite,v_cooldown_key) is distinct from v_cooldown then
+    raise exception 'Cooldown retry prepared a new attempt after time elapsed'; end if;
   v_result := public.prepare_invitation_resend(v_leagues[1],v_invite,gen_random_uuid());
   if v_result->>'status' is distinct from 'prepared' or (v_result->>'expires_at')::timestamptz is distinct from v_expiry then raise exception 'Resend extended expiry or failed'; end if;
   execute 'reset role';
@@ -159,6 +169,8 @@ begin
   -- Revoke frees the actual LAST slot; old successful request stays unchanged.
   execute 'set local role authenticated';
   if public.revoke_invitation(v_leagues[1],v_invite,gen_random_uuid())->>'status' is distinct from 'revoked' then raise exception 'Last-slot revoke failed'; end if;
+  if public.issue_invitation(v_leagues[1],v_full_key,'SYNTHETIC full','synthetic-full@example.invalid') is distinct from v_full then
+    raise exception 'Capacity rejection changed after a slot opened'; end if;
   if public.issue_invitation(v_leagues[1],v_key,'SYNTHETIC recipient',v_emails[2]) is distinct from v_first then raise exception 'Original issue outcome changed after revoke'; end if;
   v_result := public.issue_invitation(v_leagues[1],gen_random_uuid(),'SYNTHETIC recipient',v_emails[2]);
   if v_result->>'status' is distinct from 'prepared' then raise exception 'Revocation did not release last slot'; end if;

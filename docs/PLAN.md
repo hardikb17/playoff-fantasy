@@ -4,6 +4,16 @@ Build one milestone at a time. [SPEC.md](SPEC.md) contains confirmed rules and o
 
 ## Current status
 
+Through 3B1 complete. The 3B2 invitation database slice is complete for current operations. Delivery, UI and real draft-start integration remain open. See the [next bounded task](#next-bounded-task).
+
+**Implementation order for the 2026 NFL season (playoffs concluding in 2027)**
+
+Keep milestone numbers for reference. Verify the invitation database, finish basic invitation delivery and claiming, then build league setup with labeled synthetic players (4), draft transactions (5) and live UI (6). Before accepting the draft, deploy an isolated test environment and complete a mock draft with separate devices and accounts. Check simultaneous picks, cross-league authorization, reconnects, pause/resume and undo. This moves the multiplayer check from 8 ahead of 7. Deployment still needs separate authorization.
+
+After that mock draft, connect game-stat imports to the existing scoring calculator, rosters and standings (7). Finish deployment and recovery checks (8). Keep real provider integration, projections and visual polish deferred through the mock draft.
+
+### Earlier verification
+
 Milestone 1 is complete for this documentation task: the documents capture the supplied rules, distinguish proposals/open choices, preserve the generated Next.js instructions, and bound the next task. Milestone 2A is also complete: pure draft-order and scoring modules plus automated tests are implemented. Milestone 2A performed no database, authentication, UI, realtime, external API, or deployment work. The user reports the foundation migration applied to development. The rollback-only storage script returned PASS on 2026-11-03; The user accepted this storage verification on 2026-11-04; milestone 2B is complete within the verification limits below. Milestone 3A was accepted on 2026-11-06 based on user-reported real delivery/confirmation, persistence across refresh/browser restart, sign-out protection, and Safari-to-Chrome verification; physical cross-device and access-token-expiry refresh checks remain unverified.
 
 Verified on 2026-10-27: existing App Router starter under `src/app/`; Next.js 16.4.3, TypeScript, Tailwind, npm, ESLint; `npm run lint` and `npx tsc --noEmit` pass. Starter loading was reported in the brief, not independently browser-verified here. No production build, deployment, or multiplayer behavior is claimed.
@@ -19,9 +29,9 @@ Existing scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint
 | 2B | Database schema, migrations, constraints, and access-policy design | Foundation applied to development; storage constraints and deny-by-default table access verified by the rollback-only script. RPC and account-deletion behavior remain outside this verification. | Complete (accepted 2026-11-04) |
 | 3A | Supabase email sign-in and server sessions | Token-hash email confirmation by explicit POST, server-verified account and sign-out, persistent-session and cross-browser manual checks. | Complete (accepted 2026-11-06; limits below) |
 | 3B1 | Active-league reads and league overview | Member-scoped column grants/RLS, own-session pages, safe bootstrap, authenticated/JWT-context isolation tests. | Complete (user-verified 2026-11-10) |
-| 3B2 | Commissioner invitations and membership claiming | Verified-email atomic claim; capacity/duplicate/cooldown controls; commissioner isolation; new/existing Auth integration; draft-start races and browser regression. | Database slice implemented locally; unapplied/unverified; email/UI deferred |
+| 3B2 | Commissioner invitations and membership claiming | Verified-email atomic claim; capacity/duplicate/cooldown controls; commissioner isolation; new/existing Auth integration; draft-start races and browser regression. | Database slice complete. Email, UI and browser acceptance pending. Real start races tracked in 5 |
 | 4 | Eligible pool and configuration | Validate season/team/position and individual kickers; verify no duplicate identities, finalized pool/order, logged rerandomizations, independent league settings, and configuration freeze. Review rank source and cutoff authority. | Not started |
-| 5 | Authorized atomic draft operations | Real database concurrency tests: competing picks, stale versions, successful-request retry, payload conflict, commissioner on-behalf permission, pause/resume races, undo/reuse, final-pick undo, cutoff blocking, and durable recovery. Agree cutoff resolution policy before launch. | Not started |
+| 5 | Authorized atomic draft operations | Race real draft creation/start against invitation issue, resend and claim in both lock orders. Real database concurrency tests: competing picks, stale versions, successful-request retry, payload conflict, commissioner on-behalf permission, pause/resume races, undo/reuse, final-pick undo, cutoff blocking, and durable recovery. Agree cutoff resolution policy before launch. | Not started |
 | 6 | Draft UI and synchronization | Multi-user/mobile checks, refresh/restart/reconnect snapshots, stale notification rejection, periodic refresh fallback, pending/uncertain requests, informational presence. No simulated security/persistence/multiplayer presented as complete. | Not started |
 | 7 | Synthetic scoring, imports, rosters, standings | Labeled fixture imports; exact category scoring, safe identical/corrected reimports, failed/incomplete/stale imports preserving scores, shared effects across frozen league scoring, audited admin corrections. Check bye/elimination, tie ranks, freshness/data states, provisional → reconciled → finalized and logged reopening. Resolve mapping/import/finalization policy questions first. | Not started |
 | 8 | Deployment and multi-user acceptance | Configure services only in authorized follow-up work. Verify preview/local isolation, secrets, domain/hosting, policy and end-to-end multi-user behavior, protected export and successful restore. | Not started |
@@ -109,9 +119,29 @@ Prepared [league-invitations.sql](../supabase/tests/league-invitations.sql) with
 
 Local checks: `npm test` passes all 63 existing tests (required IPC access outside the initial sandbox restriction); `npm run lint` and `npx tsc --noEmit` pass. `npm run build` fails because Turbopack's CSS subprocess cannot bind a local port (`EPERM`), including the permission retry. The documented `npm run build -- --webpack` fallback also fails because Google Fonts DNS/network access is unavailable (`ENOTFOUND fonts.googleapis.com`). No source/configuration was changed to bypass those environment limits. Whitespace checks include tracked diffs and each new SQL/document file. These application checks do **not** execute SQL or establish invitation RLS, capacity, authorization, retry, or concurrency correctness. No local PostgreSQL server/client or parser is installed; Docker is absent. Development migration application and all new SQL tests remain pending. Milestone 3B2 is not complete.
 
-## Next bounded task
+## Local 3B2 review (2026-12-13)
 
-Review the new migration, then separately authorize application to **playoff-fantasy-dev**, provision dedicated Auth fixtures through supported Admin/dashboard APIs, and run unchanged foundation/3B1 checks plus the new invitation verification and two-session blocking tests. Record actual results; resolve any failures before identity/email integration. Commit-visible last-slot competition, serialization retries, and a real future draft-start race remain additional verification work, not implied by rollback-only PASS results. No hosted application or SQL execution is authorized by this plan alone.
+The unapplied migration now rejects unrelated callers before taking league-wide locks and gives a consistent denial for unknown and inaccessible leagues. Current authorization is still checked under lock. Added rollback-only tests for error consistency, replaying rejected requests after capacity and cooldown change, and denial while another session holds the lock. SQL execution remains pending.
+
+## Development verification (2026-12-13)
+
+Verified the link to playoff-fantasy-dev. CLI 2.122.0 used the existing login after CLI 3.6.0 could not access it. The dry run identified only 20261111000000_league_invitations.sql. Applied with Vault updates skipped and confirmed all three remote versions matched. Preserve this migration as applied. Use a new migration for any corrections.
+
+Foundation, league membership reads, league invitations and both last-slot sessions returned PASS with successful rollback scripts. Four temporary Auth Admin fixtures (three confirmed and one unconfirmed) were removed and absence verified. The development bootstrap league matched its pre-test checksum. Final counts showed three Auth users, one season, one league, one membership, one scoring version, no drafts and no rows in the four invitation tables. No emails sent.
+
+The earlier two-session rollback test checked outsider denial and commissioner lock timeout (55P03) during a held reservation. It could not show the result after a winner commits.
+
+### Committed contention follow-up (2026-12-13)
+
+The [committed contention runner](INVITATIONS.md#committed-contention-and-retry-verification) passed on playoff-fantasy-dev. PostgreSQL observed blocking between distinct commissioners in both isolated leagues. READ COMMITTED returned capacity_full after the winner committed. REPEATABLE READ produced 40001, left no losing request after rollback and returned capacity_full on a fresh same-key retry. Each league retained exactly one live reservation, one attempt, one audit event and two request outcomes after replays.
+
+Cleanup verified zero scoped fixture rows and removed both temporary confirmed Auth users. Foundation, membership reads and invitation rollback scripts then returned PASS again. Four additional Auth fixtures were removed. Final totals matched the earlier baseline with no temporary users or invitation rows. All 63 application tests, lint and TypeScript passed.
+
+A second development run on 2026-12-13 confirmed both blocking outcomes, pre-replay persistence, unchanged request records and correct winner attribution for the prepared attempt and issued event. Both isolated leagues and their two Auth accounts were removed, including checks by UUID and email. The three rollback suites passed again and their four Auth fixtures were removed. Final counts were three users, one season, one league, one membership, one scoring version, zero drafts and zero rows in each invitation table. The 63 application tests, lint, TypeScript and runner syntax checks passed again.
+
+The database slice is complete within this scope. The paused draft fixture verifies existing state gates only. [Real start races](INVITATIONS.md#future-draft-start-integration) belong to milestone 5. Milestone 3B2 as a whole remains open.
+
+## Next bounded task
 
 After database acceptance, the next implementation slice is server-only identity/email dispatch admission/completion, recovery and Invite User confirmation/template support. Commissioner/recipient UI and real email/browser testing follow separately. Existing sign-in methods, confirmation scanner protection/strict-origin fix, league reads and session behavior must remain intact.
 
