@@ -16,7 +16,7 @@ Status: confirmed requirements from the project brief. Implementation proposals 
 - Roles: member, league commissioner, application administrator. Authorize league and membership reads/writes on the server and through database access policies.
 - Account deletion or departure must preserve picks and scores.
 - Active members may read their leagues, safe manager-roster fields, and league scoring rules. Departed memberships grant no access; account UUIDs and invitation emails are not exposed in the roster. Authentication alone grants no membership.
-- Development email delivery uses Supabase Auth email links over hosted Resend SMTP. [AUTH_SETUP.md](AUTH_SETUP.md) records setup and verification limits; commissioner invitations and membership claiming remain the next slice.
+- Development email delivery uses Supabase Auth email links over hosted Resend SMTP. [AUTH_SETUP.md](AUTH_SETUP.md) records setup and verification limits; invitation notifications for confirmed accounts use a separate server-only Resend call.
 
 ## Eligible players
 
@@ -94,7 +94,7 @@ Do not substitute a provider's generic PPR rules.
 | --- | --- | --- |
 | Unfinished draft at cutoff | Exceptions could change competition fairness; automatic picks would violate the rules. | Keep blocked pending an application-admin documented resolution; agree permitted resolutions before draft launch. |
 | Recovery TDs / blocked kicks | Provider categories may not match intended scoring. | Flag unresolved mappings and retain prior published scores until explicitly resolved. |
-| Invitation mechanics | Verified-email normalization and invitation token handling still need review; development email delivery is selected. | Use supported invitation handling separate from Magic Links; finalize claim mechanics before milestone 3B. |
+| Invitation mechanics | Trim and lowercase email while preserving dots and plus tags. Verify Invite User tokens separately from Magic Links. | Verify provider behavior and explicit email-bound claims in development before acceptance. |
 | Draft ranking data | Reviewed ranks aid drafting but require a trustworthy source and maintenance. | Review a season-specific rank list before draft launch; do not replace it with matchup projections. |
 | Import trigger across isolated leagues | A commissioner starts an import, but canonical stats affect other leagues. | Permit only completed games relevant to that commissioner's league; audit the global effect and agree policy before imports ship. |
 | Finalization and later corrections | Shared corrections can change totals after a league finalizes. | Preserve a finalized result snapshot and require explicit logged reopening before republishing changed results; confirm before milestone 7. |

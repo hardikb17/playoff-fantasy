@@ -1,3 +1,5 @@
+import { CommissionerInvitations } from "@/app/invitations/controls";
+import { deliveryConfig } from "@/lib/invitation-server";
 import { notFound } from "next/navigation";
 import { isLeagueId, LEAGUE_COLUMNS, MANAGER_COLUMNS, SCORING_COLUMNS, scoringRows, seasonLabel,
   type LeagueSummary, type LeagueManager, type LeagueScoringVersion } from "@/lib/league-overview";
@@ -14,9 +16,10 @@ export default async function LeaguePage({ params }: { params: Promise<{ leagueI
   const { data: league, error } = await supabase.from("leagues").select(LEAGUE_COLUMNS)
     .eq("id", leagueId).maybeSingle<LeagueSummary>();
   if (error || !league) notFound();
-  const [managers, scoring] = await Promise.all([
+  const [managers, scoring, invites] = await Promise.all([
     supabase.from("league_memberships").select(MANAGER_COLUMNS).eq("league_id", leagueId).order("display_name").returns<LeagueManager[]>(),
     supabase.from("league_scoring_versions").select(SCORING_COLUMNS).eq("league_id", leagueId).order("version").returns<LeagueScoringVersion[]>(),
+    supabase.rpc("list_commissioner_invitations", { p_league_id: leagueId }),
   ]);
   return (
     <article className="space-y-8 rounded-2xl bg-white p-6 shadow-sm sm:p-9">
@@ -36,6 +39,12 @@ export default async function LeaguePage({ params }: { params: Promise<{ leagueI
               </li>
             ))}</ul>}
       </section>
+      {invites.error?.code === "42501" ? null : invites.error || !Array.isArray(invites.data)
+        ? <p role="alert">Invitation controls are temporarily unavailable.</p>
+        : <CommissionerInvitations league={leagueId} configured={Boolean(deliveryConfig())}
+            available={managers.data ? league.manager_count - managers.data.filter(m => !m.departed_at).length : null}
+            now={new Date().getTime()} reservations={invites.data.map(({ invitation_id, email, display_name, state, expires_at, attempt_state, resend_available_at }) =>
+              ({ invitation_id, email, display_name, state, expires_at, attempt_state, resend_available_at }))} />}
       <section>
         <h2 className="mb-3 text-xl font-semibold">Scoring rules</h2>
         {scoring.error || !scoring.data ? <p role="alert">Scoring rules are temporarily unavailable.</p> :

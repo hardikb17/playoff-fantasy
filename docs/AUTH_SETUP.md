@@ -4,7 +4,7 @@ Milestone 3A is complete as of 2026-11-06 based on the user-reported manual resu
 
 ## Development environment
 
-Use **playoff-fantasy-dev**, never a production project. In its dashboard, use **Connect** (or Project Settings → API/Data API) to obtain the project URL, and **Settings → API Keys → Publishable key** to obtain the `sb_publishable_…` key. Do not use a secret/service-role key or an SMTP credential in the app. The publishable key is public configuration, not an authorization bypass.
+Use **playoff-fantasy-dev**, never a production project. In its dashboard, use **Connect** (or Project Settings → API/Data API) to obtain the project URL, and **Settings → API Keys → Publishable key** to obtain the `sb_publishable_…` key. The login flow uses only a publishable key. See [invitation setup](#invitation-delivery-setup-3b2) for the dedicated server-only delivery client. The publishable key is public configuration, not an authorization bypass.
 
 Copy `.env.example` to `.env.local` and replace its placeholders locally:
 
@@ -141,6 +141,24 @@ Restart the development server, reopen or fully reload the received confirmation
 
 `npm test` uses Node's runner and `tsx`. Pure auth tests use synthetic values and in-memory storage; confirmation tests inject a **mock** verifier and email-request tests inject a **mock** sender. They cover GET nonconsumption, explicit POST success/failure, missing/invalid/type-mismatched links, Origin checks, safe redirects, origin-only/no-store headers, remembered-email clearing/blocked storage, and generic send outcomes. They do not send emails, verify real tokens, write real Supabase cookies, or prove browser-session persistence. Real confirmation and persistence are supported by the reported manual checks above; refresh after access-token expiry remains unverified.
 
-Server clients are per request. The Next.js 16 `src/proxy.ts` refreshes sessions using `getClaims` and forwards refreshed cookies to request and response. `/account` uses `getUser` for a fresh server-confirmed user/email and requires email confirmation. No server authorization trusts `getSession`'s embedded user. Subsequent database access must use this user's server client/session; no elevated key is used. See [Supabase SSR guidance](https://supabase.com/docs/guides/auth/server-side/nextjs).
+Server clients are per request. The Next.js 16 `src/proxy.ts` refreshes sessions using `getClaims` and forwards refreshed cookies to request and response. `/account` uses `getUser` for a fresh server-confirmed user/email and requires email confirmation. No server authorization trusts `getSession`'s embedded user. League reads, reservation changes and claims use this user’s server client. Only the isolated delivery adapter uses elevated access. See [Supabase SSR guidance](https://supabase.com/docs/guides/auth/server-side/nextjs).
 
 League reads and overview completed milestone 3B1 with user-reported database and browser verification; see [LEAGUE_ACCESS.md](LEAGUE_ACCESS.md) for the applied read migration, verification evidence, and limits. Commissioner invitations, membership claiming, invitation email templates/token types, and mutation role authorization remain milestone 3B2. Invitations need their own supported token handling; `type=invite` is intentionally rejected by this Magic Link confirmation endpoint.
+
+## Invitation delivery setup (3B2)
+
+The delivery migration is **applied in development**. The provider integration and UI still need real acceptance testing. Configure only after separate authorization for development. Do not share secret values, print environment files, or put server credentials in browser settings, test fixtures, SQL, Git or public environment variables.
+
+1. The [delivery migration](../supabase/migrations/20261213000000_invitation_delivery.sql) was applied to `playoff-fantasy-dev` (`yxpuuraezuhsnddlluvt`) on 2026-12-13. Do not reapply it. All four versions matched and the hosted SQL checks passed. Verify the same development target before provider setup.
+2. Keep the existing development public URL, publishable key and site origin. Set these **server-only** variables through a trusted local environment or ignored `.env.local`. Keep them out of client bundles. The application blocks invitation writes to other Supabase hosts.
+
+   | Name | Development value |
+   | --- | --- |
+   | `SUPABASE_SECRET_KEY` | A dedicated secret key from this development project's API Keys settings. It has elevated privileges. Restrict access to the server. |
+   | `RESEND_API_KEY` | A separate Resend API key restricted to sending on the verified development domain. Do not reuse the Supabase SMTP password. |
+   | `INVITATION_FROM` | One bare sender email address on that verified domain, without a display name. |
+
+3. Keep public signup and anonymous sign-in disabled. Keep email authentication and custom SMTP enabled. Match the Supabase Site URL exactly to `NEXT_PUBLIC_SITE_URL`, including hostname and port. Use the same origin in the browser. Change only the **Invite User** template to the [token-hash HTML](INVITATIONS.md#identity-templates-and-confirmation-protection). Keep the existing Magic Link template and redirect configuration. The invite template uses Site URL directly and requires no wildcard redirect. Disable link rewriting/tracking and redact confirmation query strings and POST bodies in logs. Restart the app after configuration changes.
+4. With separate authorization, use consented development mailboxes to test new, unconfirmed and confirmed recipients. Validate the structured existing-account response, both inbox deliveries, sign-in persistence and outstanding Magic Links. Verify GET does not consume a token, explicit Continue establishes a session, and Accept invitation alone grants membership. Test expired/used links, wrong email, signed-in account switching, revocation, cooldown, delayed provider responses and access from a separate browser/device. Review and remove dedicated fixtures through supported workflows.
+
+The server checks configuration shape only. Presence of configuration does not demonstrate a valid sender, valid credentials or provider acceptance. Without delivery settings, the issue/resend controls are disabled. Reading, revocation and acceptance use the user's session and the existing reservation RPCs.

@@ -1,6 +1,6 @@
 # Commissioner invitations and membership claiming (3B2)
 
-Status: **current database slice complete in development (2026-12-13), with draft-start integration tracked in milestone 5**. Email integration and UI remain proposals, not implemented/configured. The development defaults below were authorized for this database slice. [SPEC.md](SPEC.md) remains the product specification; [PLAN.md](PLAN.md) bounds implementation. Existing 3A sign-in and 3B1 league reads remain unchanged.
+Status: **current database slice complete in development (2026-12-13), with draft-start integration tracked in milestone 5**. Delivery and UI are implemented locally. Delivery SQL passed in development. Provider configuration and real browser acceptance remain outstanding. The development defaults below were authorized for this database slice. [SPEC.md](SPEC.md) remains the product specification; [PLAN.md](PLAN.md) bounds implementation. Existing 3A sign-in and 3B1 league reads remain unchanged.
 
 ## Confirmed requirements
 
@@ -8,7 +8,7 @@ An active commissioner invites a display name and email into their league, alway
 
 Active memberships plus valid reservations cannot exceed `manager_count` (initially 10, including the commissioner). Duplicate invitations share one reservation; resend has a server cooldown. Expiry/revocation releases a slot. Issuance, resend, and claim stop once the draft starts. Claimed memberships are never overwritten, and departed memberships are never automatically restored. GET requests neither send email nor verify tokens nor claim membership.
 
-## Recommended flow — pending review
+## Implemented first-pass flow
 
 Use the existing Supabase SMTP for first-time Auth invitations, a small server-only Resend notification call for confirmed existing accounts, and database-authorized membership claiming. No queue, worker, global account directory, or general account-management UI.
 
@@ -18,11 +18,11 @@ Use the existing Supabase SMTP for first-time Auth invitations, a small server-o
 4. A new recipient opens the Supabase invitation in any browser, sees Continue, and explicitly POSTs to verify `type=invite`. This establishes a confirmed Auth identity and browser session; it does not claim a slot. Redirect to clean `/account`, which will show that verified email's pending invitations and a separate Claim button. A signed-in existing recipient reaches the same claim step without another Auth exchange.
 5. Claim POST uses the user's session and an atomic, email-bound database operation. Return the existing outcome on a successful retry. After claim, existing 3B1 reads expose the league naturally through the new membership.
 
-**Why two delivery branches:** `inviteUserByEmail` alone does not support confirmed existing users. Falling back to `signInWithOtp` would be smaller, but can replace an outstanding login token. The selected recommendation adds one server-only Resend sending credential to meet the requirement to preserve existing sign-in links. Existing hosted SMTP credentials are not an application API key. This additional credential/integration is a proposal requiring review, not permission to provision it. `generateLink` plus custom delivery is another supported option, but makes the app handle Auth bearer links and still generates authentication tokens; it offers no needed simplification here. See [generateLink](https://supabase.com/docs/reference/javascript/auth-admin-generatelink).
+**Why two delivery branches:** `inviteUserByEmail` alone does not support confirmed existing users. Falling back to `signInWithOtp` would be smaller, but can replace an outstanding login token. The selected recommendation adds one server-only Resend sending credential to meet the requirement to preserve existing sign-in links. Existing hosted SMTP credentials are not an application API key. Provisioning still requires separate approval. `generateLink` plus custom delivery is another supported option, but makes the app handle Auth bearer links and still generates authentication tokens; it offers no needed simplification here. See [generateLink](https://supabase.com/docs/reference/javascript/auth-admin-generatelink).
 
 ## Identity, templates, and confirmation protection
 
-Keep the current Magic Link template and `/auth/confirm` (`type=email`) intact. Add a separate `/auth/invite/confirm` accepting only `type=invite`; do not broadly accept all OTP types. The proposed **Invite User** template is:
+Keep the current Magic Link template and `/auth/confirm` (`type=email`) intact. Add a separate `/auth/invite/confirm` accepting only `type=invite`; do not broadly accept all OTP types. Use this **Invite User** template for the dedicated route:
 
 ```html
 <!doctype html>
@@ -34,7 +34,7 @@ Keep the current Magic Link template and `/auth/confirm` (`type=email`) intact. 
 </body></html>
 ```
 
-Configure this only in separately authorized implementation/setup work. Use the configured Site URL, never arbitrary Host headers or client return URLs. Supabase supports template token hashes and `verifyOtp`; verification of the invite token, not commissioner input or user metadata, establishes email ownership. Do not auto-confirm accounts via `createUser({email_confirm:true})`. Token-hash verification needs no requesting-browser PKCE cookie. See [email templates](https://supabase.com/docs/guides/auth/auth-email-templates) and [verifyOtp](https://supabase.com/docs/reference/javascript/auth-verifyotp).
+See [development setup](AUTH_SETUP.md#invitation-delivery-setup-3b2). Use the configured Site URL, never arbitrary Host headers or client return URLs. Supabase supports template token hashes and `verifyOtp`; verification of the invite token, not commissioner input or user metadata, establishes email ownership. Do not auto-confirm accounts via `createUser({email_confirm:true})`. Token-hash verification needs no requesting-browser PKCE cookie. See [email templates](https://supabase.com/docs/guides/auth/auth-email-templates) and [verifyOtp](https://supabase.com/docs/reference/javascript/auth-verifyotp).
 
 Copy the existing confirmation safeguards: standalone GET HTML, no third-party assets, `private, no-store`, restrictive CSP with `form-action 'self'`, and **`strict-origin` in both header and meta**. The confirmed Chrome `no-referrer` / `Origin:null` failure must not return. POST requires the exact configured Origin and same-origin Fetch Metadata when present; never generally allow null/missing Origin. Verify only on explicit POST, set session cookies, then 303 to a token-free internal URL. Missing/invalid/expired/used Auth links get a safe error with recovery, never provider details. A scanner that submits forms remains a known limitation.
 
@@ -42,20 +42,42 @@ The application invitation ID is a locator, not a bearer credential; no applicat
 
 Auth link expiry and league reservation expiry are independent. A confirmed account can request a fresh normal Magic Link without creating another reservation. An unconfirmed account with an expired Invite User token asks the commissioner to resend the **same** reservation; do not assume ordinary OTP signup behavior works with signup disabled. Retry unknown delivery first with the attempt rules below. Revocation/expiry blocks claim even if an Auth token still verifies. Do not delete an Auth account to revoke a league invitation. On invitation POST, if a session already exists, offer the current account's pending invitations or explicit POST sign-out before token verification; do not silently replace it or try to infer an unverified token's identity.
 
+## Delivery implementation and verification
+
+[20261213000000_invitation_delivery.sql](../supabase/migrations/20261213000000_invitation_delivery.sql) was applied to development on 2026-12-13. It extends the private attempts table and updates the commissioner projection. The earlier hosted migration remains intact. Follow the [consolidated setup checklist](AUTH_SETUP.md#invitation-delivery-setup-3b2).
+
+- The league page reads the commissioner projection with the user's session. Only authorized commissioners see private addresses, availability, expiry and delivery controls. Account reads the matching pending offers. Hydrated forms submit an explicit same-origin POST to `/invitations` with a random request key. The endpoint checks Origin, Fetch Metadata, development host and confirmed user. It returns a status only. Repeating an interrupted submission with the same values in the mounted form keeps its key. A reload starts a new form, so review the current reservation first.
+- The cookie-bound RPC reserves a slot or prepares a resend. Each database RPC is a whole transaction. Only SQLSTATE 40001 and 40P01 retry, with jitter, at most three total calls and unchanged arguments. Transport ambiguity does not trigger a replay. Provider calls happen outside those retry loops and outside database locks.
+- The isolated server adapter rechecks `getUser` for each send. The service-role-only `invitation_dispatch` RPC binds that ID to the original request and checks the current commissioner, league, draft, expiry, reservation and generation under lock. Only a prepared row can start. A per-handler dispatch UUID controls fallback and completion. A replay receives status only. The server uses the stored email. Only structured `email_exists` with HTTP 400 or 422 triggers a second admission for a token-free Resend notification. Confirmation GET has no session lookup. Confirmation POST uses session presence only to avoid replacing a login. Authorization still requires verified identity.
+- A send has a 10-second network timeout, a 30-second database deadline and a 60-second resend cooldown from admission. Prepared rows can be resent after cooldown. Unfinished sends appear unknown after their deadline. Recheck the page before an explicit resend. The next admission reconciles abandoned attempts. Late completions cannot update a newer generation or reopen a reservation. A request already admitted may still reach the provider after revocation or demotion.
+- Unknown Resend outcomes reuse the original stored JSON bytes and key on explicit resend for 23 hours 59 minutes from initial notification admission. The one-minute margin avoids the provider window boundary. A later explicit resend starts a new attempt. An unknown Supabase send is never automatically retried. Resending may replace an unconfirmed user's invitation token. The private notification payload contains recipient, sender, subject and plain text with the configured account URL. It contains no Auth token. Review retention before production.
+
+### Hosted delivery SQL verification
+
+[invitation-delivery.sql](../supabase/tests/invitation-delivery.sql) returned `invitation_delivery_verification = PASS` and completed its rollback in development. For separately authorized reruns, use the 2026 development season and two dedicated confirmed Auth fixtures from the invitation suite. Substitute A/B privately and run the entire file as postgres. Require both PASS and final rollback. On error roll back before any further SQL in that connection.
+
+The test switches database roles and checks restricted execute privileges, fixed function ownership and search path, frozen state, actor mismatch, duplicate admission, changed recipient, demotion before fallback, cooldown, expired lease projection, private-field filtering, stored notification recovery with identical key and bytes, stale or wrong completion IDs, stable completion and revocation during a send. Provider outcomes are synthetic SQL inputs. This does not exercise PostgREST with real user tokens or send any email.
+
+### Local checks
+
+`npm test` runs synthetic unit tests and an in-memory PGlite database. The test creates synthetic roles and an Auth stand-in, applies all four migrations locally, runs the three existing SQL suites, and checks service-only permissions, identity binding, demotion, paused draft, denial of changed recipients, duplicate admission, cooldown, timeout recovery, original notification bytes/key, late completion, failure and revocation. This single embedded database cannot establish hosted PostgREST grants or multi-session behavior.
+
+Run `npm run test:browser` with Playwright Chromium installed or `PLAYWRIGHT_CHANNEL=chrome npm run test:browser` with local Chrome. The runner copies the app into a disposable directory without environment files, binds loopback port 39821 and intercepts provider and database fetches using synthetic values. The test exercises genuine Chrome navigation and form handling with **mocked** Auth, RPCs and delivery. No app runtime test switch exists. A simulated cooldown lapse makes resend immediately testable. These results do not verify real email, hosted sessions or end-to-end authorization.
+
 ## Storage and authorized operations
 
-[20261111000000_league_invitations.sql](../supabase/migrations/20261111000000_league_invitations.sql) implements private storage and six authenticated RPCs locally. Applied migrations and existing read grants are unchanged. No delivery dispatch/completion operation is included. Storage boundaries:
+[20261111000000_league_invitations.sql](../supabase/migrations/20261111000000_league_invitations.sql) is applied in development. Its six authenticated RPCs are separate from the new service-only delivery operation. Existing roster grants are unchanged.
 
 | Record | Essential data and constraints |
 | --- | --- |
 | Private league invitation | UUID, league FK, normalized email, display name, reserved future membership UUID, issuer membership, pending/claimed/revoked/expired state, expiry, claim identity/membership, timestamps. Unique pending `(league_id, normalized_email)`; unique reserved membership UUID. Composite FKs keep issuer/claimed membership in the same league. |
 | Private operation request | Actor UUID snapshot, league, request key, operation, canonical payload and outcome; unique league/actor/key. Reject conflicting key reuse; retain original successful outcomes. Do not expose private payloads in member reads. |
-| Private delivery attempt | Invitation/league FK, generation, unique request association, prepared/superseded/cancelled state and preparation/update times. One prepared generation per invitation. Dispatch, provider fields, in-flight recovery, and sending/accepted/failed/unknown states require the email slice. No tokens or URLs. |
+| Private delivery attempt | Invitation/league FK, generation, unique request association, prepared/superseded/cancelled state and preparation/update times. One prepared generation per invitation. The delivery extension adds sending/accepted/failed/unknown, dispatch ID, deadline and optional notification bytes, key and time. Only the plain account URL is included. Never store an Auth link. |
 | Private invitation audit | League/invitation, actor durable membership and UUID snapshot, action/time, request/attempt IDs and state change. Audit issuance, resend, revoke, expiry, claim; no raw email in ordinary draft audit events. |
 
 Keep these records in non-exposed `app_private`, revoke client table access, explicitly enable RLS, and expose only narrow RPC results. Do not add email columns/grants to the roster. Public callable RPCs must revoke PUBLIC/anon execution, grant only intended authenticated execution, use a fixed empty search path with fully qualified objects, and derive actor identity from `auth.uid()`. Security-definer functions must perform their own role/recipient checks, without recursive membership policies. Use restricted internal functions for delivery completion; no caller may fabricate accepted delivery or choose an arbitrary recipient. Retain history with restrictive application FKs; Auth account deletion must not cascade away invites/audit or alter request identity. Future mutation functions maintain `updated_at`.
 
-Implemented RPC boundaries (internal dispatch remains deferred):
+Implemented RPC boundaries:
 
 - `issue_invitation`, `prepare_invitation_resend`, `revoke_invitation`: active commissioner in that league only; server-owned role always member. Issue returns `already_member` only for membership in this league, not global account existence. Duplicate issue returns the current reservation; it does not silently send again or edit its name/email. Editing a mistaken unclaimed invitation means revoke and issue anew.
 - `list_commissioner_invitations`: recheck active commissioner, return only their league's management projection. No member/nonmember list access.
@@ -100,15 +122,15 @@ Only sanitized development diagnostics may contain status, error name/code and r
 
 ## Development defaults and remaining choices
 
-Authorized for this database slice: seven-day expiry without resend extension, database cooldown of at least 60 seconds, trim/lowercase without dot/plus rewriting, reservations retained through delivery failure/uncertainty, and continued claimability after issuer demotion. The delivery integration and retention recommendations remain **unapproved**:
+Authorized for this database slice: seven-day expiry without resend extension, database cooldown of at least 60 seconds, trim/lowercase without dot/plus rewriting, reservations retained through delivery failure/uncertainty, and continued claimability after issuer demotion. Production retention remains undecided.
 
 | Choice | Tradeoff | Recommended default |
 | --- | --- | --- |
 | Reservation expiry | Longer holds simplify coordination but block unused slots. | Implemented: 168 hours from issuance; resend does not extend. Expired/revoked invitations require a new issue/capacity check. |
 | Resend cooldown | Fast recovery versus duplicate mail/abuse. | Implemented: 60 seconds, server-enforced; respect stricter provider limits too. |
-| Email normalization | Lowercasing is practical but technically folds case-sensitive local parts. | Implemented DB normalization: trim outer ASCII whitespace and lowercase in storage/Auth comparisons; future app code must match; no Gmail dot/plus rewriting. Reject unsupported/ambiguous formats rather than invent transformations. |
-| Delivery integration | One extra sending key versus invalidating existing login tokens. | Hybrid Supabase Invite User + Resend existing-account notification described above. Review key scope/setup before implementation. |
-| Failed/unknown delivery | Holding a slot needs manual attention; releasing could overbook late recipients. | Reservation lifecycle is independent of delivery preparation; hold until claim/revoke/expiry. Actual failed/unknown delivery recording and UI remain deferred. |
+| Email normalization | Lowercasing is practical but technically folds case-sensitive local parts. | Implemented DB normalization: trim outer ASCII whitespace and lowercase in storage/Auth comparisons; the app preserves dots and plus tags; no Gmail dot/plus rewriting. Reject unsupported/ambiguous formats rather than invent transformations. |
+| Delivery integration | One extra sending key versus invalidating existing login tokens. | Hybrid Supabase Invite User + Resend existing-account notification described above. Hosted setup remains pending. |
+| Failed/unknown delivery | Holding a slot needs manual attention; releasing could overbook late recipients. | Reservation lifecycle is independent of delivery preparation; hold until claim/revoke/expiry. The UI reports failure and uncertainty separately. |
 | Issuer loses commissioner role | Invalidating every old invite may surprise recipients. | Block further sends/management; already issued invites remain claimable unless revoked/expired/start-blocked. Account-wide session revocation is outside this slice. |
 | Departed/claimed slot recovery | Automatic repair risks changing durable competition identity. | Clear already-member or needs-resolution result; no restore/reassignment UI in 3B2. |
 | Private invitation retention | Audit value versus stored email exposure. | Keep for this development slice, commissioner-only; settle production retention/redaction before deployment. |
@@ -157,7 +179,7 @@ All four mutation RPCs are VOLATILE (POST through the Data API), use `auth.uid()
 | `list_commissioner_invitations` | `p_league_id`; JSON array of commissioner-only name/email/state/expiry and current prepared attempt information. Rechecks active commissioner on every call. |
 | `list_my_invitations` | No parameters; JSON array of unexpired, pre-start offers matching current confirmed Auth email: invitation/league IDs, league/display name and expiry. No other addresses or delivery details. |
 
-A recorded `prepared` result is **not permission to send an email**. A later integration must add fresh commissioner dispatch admission, verify the current invitation/generation/start gate, and add restricted completion/recovery functions. Superseded, cancelled, expired, revoked, claimed, or post-start attempts cannot be dispatched simply by replaying an old request result. This slice never marks delivery accepted. Request/audit snapshots have no live Auth FK; restrictive application FKs preserve history. No application invitation secret exists.
+A recorded `prepared` result is **not permission to send an email**. The new delivery migration adds separate admission and completion checks. Superseded, cancelled, expired, revoked, claimed, or post-start attempts cannot be dispatched simply by replaying an old request result. Only the server delivery function may record acceptance. Request/audit snapshots have no live Auth FK; restrictive application FKs preserve history. No application invitation secret exists.
 
 After separately authorized development migration application:
 
@@ -189,7 +211,7 @@ A second run on 2026-12-13 passed both isolation levels with additional assertio
 
 The runner waits for both sessions to settle. Cleanup deletes only the generated league IDs after checking the synthetic label, in child-first order, then removes only the newly provisioned Auth IDs via the Admin API. Fresh queries must find zero matching application rows and no Auth accounts by generated email or provisioned UUID. If interrupted, retain the printed run label, inspect the exact matching synthetic league names and fixture addresses with an administrator, and complete that scoped cleanup before rerunning. Never bulk-delete by prefix.
 
-This verifies a caller-driven whole-transaction retry for issuance. It does not implement automatic application retries. Existing rollback tests exercise expiry, claims, departures and a pre-populated paused draft with start and freeze timestamps. They cover rejection of new issue, resend and claim requests and replay of prior successful claims. These are state checks. Separate simultaneous expiry, claim and manager-count edit scenarios were not exercised by the two-issuer race.
+This verifies a caller-driven whole-transaction retry for issuance. The local application retry wrapper is separately unit-tested. No hosted application retry is claimed. Existing rollback tests exercise expiry, claims, departures and a pre-populated paused draft with start and freeze timestamps. They cover rejection of new issue, resend and claim requests and replay of prior successful claims. These are state checks. Separate simultaneous expiry, claim and manager-count edit scenarios were not exercised by the two-issuer race.
 
 ### Future draft-start integration
 

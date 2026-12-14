@@ -4,7 +4,7 @@ Build one milestone at a time. [SPEC.md](SPEC.md) contains confirmed rules and o
 
 ## Current status
 
-Through 3B1 complete. The 3B2 invitation database slice is complete for current operations. Delivery, UI and real draft-start integration remain open. See the [next bounded task](#next-bounded-task).
+Through 3B1 complete. The 3B2 invitation database slice is complete for current operations. Delivery and UI have a local first pass. Hosted delivery acceptance and real draft-start integration remain open. See the [next bounded task](#next-bounded-task).
 
 **Implementation order for the 2026 NFL season (playoffs concluding in 2027)**
 
@@ -18,7 +18,7 @@ Milestone 1 is complete for this documentation task: the documents capture the s
 
 Verified on 2026-10-27: existing App Router starter under `src/app/`; Next.js 16.4.3, TypeScript, Tailwind, npm, ESLint; `npm run lint` and `npx tsc --noEmit` pass. Starter loading was reported in the brief, not independently browser-verified here. No production build, deployment, or multiplayer behavior is claimed.
 
-Existing scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint`, `npm test`. Tests use Node’s built-in runner with `tsx` (the only added development dependency) to execute TypeScript directly. `npx tsc --noEmit` uses the installed TypeScript compiler. Read relevant installed framework docs in `node_modules/next/dist/docs/` before writing code.
+Existing scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint`, `npm test`. Tests use Node’s built-in runner with `tsx` and PGlite. Run `npm run test:browser` separately for mocked Playwright coverage. `npx tsc --noEmit` uses the installed TypeScript compiler. Read relevant installed framework docs in `node_modules/next/dist/docs/` before writing code.
 
 ## Milestones and exit checks
 
@@ -29,7 +29,7 @@ Existing scripts: `npm run dev`, `npm run build`, `npm run start`, `npm run lint
 | 2B | Database schema, migrations, constraints, and access-policy design | Foundation applied to development; storage constraints and deny-by-default table access verified by the rollback-only script. RPC and account-deletion behavior remain outside this verification. | Complete (accepted 2026-11-04) |
 | 3A | Supabase email sign-in and server sessions | Token-hash email confirmation by explicit POST, server-verified account and sign-out, persistent-session and cross-browser manual checks. | Complete (accepted 2026-11-06; limits below) |
 | 3B1 | Active-league reads and league overview | Member-scoped column grants/RLS, own-session pages, safe bootstrap, authenticated/JWT-context isolation tests. | Complete (user-verified 2026-11-10) |
-| 3B2 | Commissioner invitations and membership claiming | Verified-email atomic claim; capacity/duplicate/cooldown controls; commissioner isolation; new/existing Auth integration; draft-start races and browser regression. | Database slice complete. Email, UI and browser acceptance pending. Real start races tracked in 5 |
+| 3B2 | Commissioner invitations and membership claiming | Verified-email atomic claim; capacity/duplicate/cooldown controls; commissioner isolation; new/existing Auth integration; draft-start races and browser regression. | Reservation and delivery SQL verified in development. Real provider and browser acceptance pending. Real start races tracked in 5 |
 | 4 | Eligible pool and configuration | Validate season/team/position and individual kickers; verify no duplicate identities, finalized pool/order, logged rerandomizations, independent league settings, and configuration freeze. Review rank source and cutoff authority. | Not started |
 | 5 | Authorized atomic draft operations | Race real draft creation/start against invitation issue, resend and claim in both lock orders. Real database concurrency tests: competing picks, stale versions, successful-request retry, payload conflict, commissioner on-behalf permission, pause/resume races, undo/reuse, final-pick undo, cutoff blocking, and durable recovery. Agree cutoff resolution policy before launch. | Not started |
 | 6 | Draft UI and synchronization | Multi-user/mobile checks, refresh/restart/reconnect snapshots, stale notification rejection, periodic refresh fallback, pending/uncertain requests, informational presence. No simulated security/persistence/multiplayer presented as complete. | Not started |
@@ -101,7 +101,7 @@ Checks on 2026-11-10: `npm test` passes 63 tests; `npm run lint`, `npx tsc --noE
 
 User-reported acceptance on 2026-11-10: the read migration was applied to `playoff-fantasy-dev`; `league_membership_reads_verification` and the updated `foundation_verification` both returned PASS; the development bootstrap executed successfully. The commissioner can view the development league and scoring. A separate confirmed account sees no leagues and cannot access the commissioner's league by direct URL. Milestone 3B1 is complete on this evidence. The parenthesized CASE comparison fix is saved in the repository verification script; repository test/bootstrap files retain UUID placeholders.
 
-Database PASS results and browser checks are user-reported, not inferred from mocked tests or rerun during documentation finalization. A separate direct Data API HTTP probe is not claimed. Physical cross-device use, access-token-expiry refresh, and account-deletion behavior remain outside this acceptance. Invitations, membership claiming, and commissioner invitation controls are unimplemented.
+Database PASS results and browser checks are user-reported, not inferred from mocked tests or rerun during documentation finalization. A separate direct Data API HTTP probe is not claimed. Physical cross-device use, access-token-expiry refresh, and account-deletion behavior remain outside this acceptance. That 3B1 acceptance did not cover the later invitation work.
 
 ## Milestone 3B2 design (2026-11-10)
 
@@ -141,9 +141,21 @@ A second development run on 2026-12-13 confirmed both blocking outcomes, pre-rep
 
 The database slice is complete within this scope. The paused draft fixture verifies existing state gates only. [Real start races](INVITATIONS.md#future-draft-start-integration) belong to milestone 5. Milestone 3B2 as a whole remains open.
 
+## 3B2 invitation experience (local first pass)
+
+Implemented delivery admission, completion and recovery, server-only Supabase Admin and Resend calls, the dedicated invitation confirmation route, and commissioner and recipient controls. [Delivery migration](../supabase/migrations/20261213000000_invitation_delivery.sql) was applied in the follow-up below. The earlier development checks cover the original reservation migration only.
+
+Local verification on 2026-12-13 passed 70 Node tests, lint, TypeScript and the production build. Two Playwright tests passed in headless Chrome with synthetic Auth, database and provider responses. Coverage includes strict-origin confirmation, same-browser session protection, explicit claim, both notification branches, cooldown, unknown result and explicit resend, revocation and cross-origin rejection. The in-memory SQL checks and browser mocks are separate. No hosted configuration changes, real accounts, email or deployment were used for this pass.
+
+## Hosted delivery SQL follow-up (2026-12-13)
+
+Verified playoff-fantasy-dev and its ref, three matching remote migrations and a dry run listing only 20261213000000_invitation_delivery.sql. Applied it with Vault updates skipped. All four versions matched afterward and the final dry run reported no pending migrations.
+
+Foundation, membership reads, invitations and [delivery](../supabase/tests/invitation-delivery.sql) returned PASS with rollback. Provider outcomes were simulated. Both last-slot sessions passed and the bootstrap league checksum matched. Committed contention passed again with READ COMMITTED capacity_full and REPEATABLE READ 40001 followed by a successful same-key capacity_full retry. Cleanup removed four regression and two concurrency Auth fixtures plus the two temporary leagues. The final counts matched baseline with three Auth users, one season, one league, one membership, one scoring version, zero drafts, zero synthetic leagues or fixture addresses and zero rows across the four private invitation tables.
+
 ## Next bounded task
 
-After database acceptance, the next implementation slice is server-only identity/email dispatch admission/completion, recovery and Invite User confirmation/template support. Commissioner/recipient UI and real email/browser testing follow separately. Existing sign-in methods, confirmation scanner protection/strict-origin fix, league reads and session behavior must remain intact.
+Complete the [development setup and acceptance checklist](AUTH_SETUP.md#invitation-delivery-setup-3b2) under separate authorization. Verify server credentials, dedicated template, real new/unconfirmed/confirmed delivery, existing login continuity, access isolation and failure recovery across browsers. Keep 3B2 open until these pass.
 
 Freeze, cutoff, turn/role checks, retry semantics, and pause/undo synchronization need future authorized transactions (milestone 5). The plan does not itself authorize hosted changes, account creation, email sending, schema application, deployment, commits, or pushes.
 
