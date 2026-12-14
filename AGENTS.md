@@ -18,3 +18,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Use existing package scripts; currently dev/build/start/lint/test. `npm test` runs pure TypeScript tests using Node’s test runner with `tsx`. Typecheck with `npx tsc --noEmit`. Read relevant installed Next.js guides before coding and preserve the generated guidance above.
 - Version schema changes as SQL migrations. Keep secrets server-side where required and out of Git; prevent local/preview writes to production. Avoid extra infrastructure without demonstrated need.
 - Do not install third-party skills or execute their scripts without review. Future tasks are governed by their explicitly authorized scope.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
